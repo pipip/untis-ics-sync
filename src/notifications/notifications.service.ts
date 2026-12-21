@@ -56,7 +56,9 @@ export class NotificationsService implements OnApplicationBootstrap {
     const classIds = this.getConfiguredClassIds();
 
     if (classIds.length === 0) {
-      this.logger.debug('NOTIFY_CLASS_IDS ist nicht gesetzt, überspringe Check.');
+      this.logger.debug(
+        'NOTIFY_CLASS_IDS ist nicht gesetzt, überspringe Check.',
+      );
       return;
     }
 
