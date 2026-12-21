@@ -56,21 +56,31 @@ export class NotificationsService implements OnApplicationBootstrap {
     const classIds = this.getConfiguredClassIds();
 
     if (classIds.length === 0) {
-      this.logger.debug(
-        'NOTIFY_CLASS_IDS ist nicht gesetzt, überspringe Check.',
-      );
+      this.logger.debug('NOTIFY_CLASS_IDS ist nicht gesetzt, überspringe Check.');
       return;
     }
 
     for (const classId of classIds) {
       try {
-        await this.checkClass(classId);
+        await this.withRetry(() => this.checkClass(classId));
+
+        if (this.failing.delete(classId)) {
+          await this.ntfyService.send(
+            '✅ untis-ics-sync: wieder erreichbar',
+            `Klasse ${classId}: Der Check läuft wieder.`,
+          );
+        }
       } catch (e) {
-        this.logger.error(`Check für Klasse ${classId} fehlgeschlagen: ${e}`);
-        await this.ntfyService.send(
-          '⚠️ untis-ics-sync: Check fehlgeschlagen',
-          `Klasse ${classId}: ${e instanceof Error ? e.message : e}`,
-        );
+        const msg = this.errorMessage(e);
+        this.logger.error(`Check für Klasse ${classId} fehlgeschlagen: ${msg}`);
+
+        if (!this.failing.has(classId)) {
+          this.failing.add(classId);
+          await this.ntfyService.send(
+            '⚠️ untis-ics-sync: Check fehlgeschlagen',
+            `Klasse ${classId}: ${msg}`,
+          );
+        }
       }
     }
   }
@@ -97,6 +107,38 @@ export class NotificationsService implements OnApplicationBootstrap {
 
   private buildRooms(lesson: any): string {
     return lesson.ro?.map((r) => r.longname).join(', ') ?? '';
+  }
+
+  private failing = new Set<number>();
+
+  private errorMessage(e: unknown): string {
+    if (e instanceof Error) {
+      const code = (e as { code?: string }).code;
+      return code ? `${code}: ${e.message}` : e.message;
+    }
+    return String(e);
+  }
+
+  private async withRetry<T>(
+    fn: () => Promise<T>,
+    attempts = 3,
+    delayMs = 5000,
+  ): Promise<T> {
+    let lastError: unknown;
+    for (let i = 1; i <= attempts; i++) {
+      try {
+        return await fn();
+      } catch (e) {
+        lastError = e;
+        this.logger.warn(
+          `Versuch ${i}/${attempts} fehlgeschlagen: ${this.errorMessage(e)}`,
+        );
+        if (i < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs * i));
+        }
+      }
+    }
+    throw lastError;
   }
 
   private async checkClass(classId: number) {
